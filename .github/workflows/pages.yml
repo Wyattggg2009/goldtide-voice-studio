@@ -28,7 +28,7 @@ jobs:
           cp -a node_modules/onnxruntime-web/dist/. public/ort/
           base=https://huggingface.co/vlapky/pocket-tts-onnx/resolve/main/onnx/english_2026-04
           dest=public/models/onnx/english_2026-04
-          for file in bundle.json tokenizer.model bos_before_voice.npy flow_lm_main_int8.onnx flow_lm_flow_int8.onnx mimi_decoder_int8.onnx mimi_encoder.onnx text_conditioner.onnx; do
+          for file in bundle.json tokenizer.model bos_before_voice.npy flow_lm_main_int8.onnx flow_lm_flow_int8.onnx mimi_decoder_int8.onnx mimi_encoder_int8.onnx text_conditioner_int8.onnx; do
             echo "Downloading $file"
             curl --fail --location --retry 3 --connect-timeout 30 --max-time 300 "$base/$file" -o "$dest/$file"
             test -s "$dest/$file"
@@ -39,6 +39,37 @@ jobs:
           python -m json.tool "$dest/bundle.json" > /dev/null
           printf '%s\n' 'Pocket TTS model: Kyutai, CC BY 4.0' 'ONNX export: vlapky/pocket-tts-onnx' 'https://huggingface.co/vlapky/pocket-tts-onnx' 'https://huggingface.co/kyutai/pocket-tts' 'https://creativecommons.org/licenses/by/4.0/' > public/models/ATTRIBUTION.txt
       - run: npm run build
+      - name: Verify AI model loads in Chromium
+        timeout-minutes: 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-save --package-lock=false playwright
+          npx playwright install --with-deps chromium
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory dist > /tmp/voice-http.log 2>&1 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          for i in {1..20}; do
+            if curl -fsS http://127.0.0.1:8765/ >/dev/null; then break; fi
+            sleep 1
+          done
+          node --input-type=module <<'JS'
+          import { chromium } from 'playwright';
+          const browser = await chromium.launch({headless: true, args:['--no-sandbox']});
+          try {
+            const page = await browser.newPage();
+            page.on('pageerror', e => console.error('Page error:', e.message));
+            page.on('response', r => { if (r.status() >= 400) console.error('HTTP',r.status(),r.url()); });
+            page.on('requestfailed', r => console.error('Request failed',r.url(),r.failure()));
+            await page.goto('http://127.0.0.1:8765/');
+            await page.locator('#consent').check();
+            await page.locator('#load').click();
+            await page.waitForFunction(() => /AI engine loaded|Error:/.test(document.querySelector('#status').textContent), { }, {timeout: 420000});
+            const status = await page.locator('#status').textContent();
+            console.log('Model load:',status);
+            if (!status.includes('AI engine loaded')) throw new Error(status);
+          } finally { await browser.close(); }
+          JS
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
