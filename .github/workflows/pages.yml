@@ -19,6 +19,25 @@ jobs:
         with:
           node-version: '22'
       - run: npm install
+      - name: Package local AI runtime and model
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --no-save --package-lock=false onnxruntime-web@1.20.0
+          mkdir -p public/ort public/models/onnx/english_2026-04
+          cp -a node_modules/onnxruntime-web/dist/. public/ort/
+          base=https://huggingface.co/vlapky/pocket-tts-onnx/resolve/main/onnx/english_2026-04
+          dest=public/models/onnx/english_2026-04
+          for file in bundle.json tokenizer.model bos_before_voice.npy flow_lm_main_int8.onnx flow_lm_flow_int8.onnx mimi_decoder_int8.onnx mimi_encoder.onnx text_conditioner.onnx; do
+            echo "Downloading $file"
+            curl --fail --location --retry 3 --connect-timeout 30 --max-time 300 "$base/$file" -o "$dest/$file"
+            test -s "$dest/$file"
+            if grep -aqm1 '^version https://git-lfs.github.com/spec/v1' "$dest/$file"; then
+              echo "Invalid LFS pointer: $file"; exit 1
+            fi
+          done
+          python -m json.tool "$dest/bundle.json" > /dev/null
+          printf '%s\n' 'Pocket TTS model: Kyutai, CC BY 4.0' 'ONNX export: vlapky/pocket-tts-onnx' 'https://huggingface.co/vlapky/pocket-tts-onnx' 'https://huggingface.co/kyutai/pocket-tts' 'https://creativecommons.org/licenses/by/4.0/' > public/models/ATTRIBUTION.txt
       - run: npm run build
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
